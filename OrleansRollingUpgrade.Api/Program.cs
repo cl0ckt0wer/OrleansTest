@@ -29,19 +29,51 @@ builder.Host.UseOrleans((context, silo) =>
         options.ClusterId = "rolling-upgrade-demo";
         options.ServiceId = "OrleansRollingUpgrade";
     })
+    .AddAdoNetGrainStorage("OrleansStorage", options =>
+    {
+        options.Invariant = "Microsoft.Data.SqlClient";
+        options.ConnectionString = connectionString;
+    })
     .ConfigureEndpoints(siloPort: context.Configuration.GetValue<int>("SiloPort", 11111),
                         gatewayPort: context.Configuration.GetValue<int>("GatewayPort", 30000));
 });
 
+builder.Services.AddCors(options =>
+{
+    options.AddPolicy("AllowAll",
+        builder => builder
+            .AllowAnyOrigin()
+            .AllowAnyMethod()
+            .AllowAnyHeader());
+});
+
 var app = builder.Build();
+
+app.UseCors("AllowAll");
 
 app.MapGet("/", () => "Orleans Rolling Upgrade API is running.");
 
-app.MapGet("/work", async (IClusterClient client, int? duration) =>
+app.MapGet("/player/{id}", async (IClusterClient client, long id) =>
 {
-    var grain = client.GetGrain<OrleansRollingUpgrade.Grains.IWorkGrain>(Random.Shared.Next());
-    var version = await grain.ProcessRequest(duration ?? 10);
-    return Results.Ok(new { Version = version });
+    var grain = client.GetGrain<OrleansRollingUpgrade.Grains.IPlayerGrain>(id);
+    var credits = await grain.GetCredits();
+    var points = await grain.GetPoints();
+    return Results.Ok(new { Credits = credits, Points = points });
+});
+
+app.MapPost("/player/{id}/play", async (IClusterClient client, long id) =>
+{
+    var grain = client.GetGrain<OrleansRollingUpgrade.Grains.IPlayerGrain>(id);
+    await grain.Play();
+    var credits = await grain.GetCredits();
+    return Results.Ok(new { Credits = credits });
+});
+
+app.MapGet("/game/{id}", async (IClusterClient client, long id) =>
+{
+    var grain = client.GetGrain<OrleansRollingUpgrade.Grains.IGameGrain>(id);
+    var stats = await grain.GetStats();
+    return Results.Ok(new { TotalCreditsIn = stats.TotalCreditsIn, TotalCreditsOut = stats.TotalCreditsOut });
 });
 
 app.Run();

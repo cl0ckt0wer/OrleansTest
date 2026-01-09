@@ -68,21 +68,23 @@ class Program
         while (!token.IsCancellationRequested)
         {
             var url = ApiUrls[random.Next(ApiUrls.Length)];
-            var start = Stopwatch.GetTimestamp();
+            // Use a range of player IDs
+            var playerId = random.Next(0, 100);
             try
             {
                 Interlocked.Increment(ref _requestCount);
-                var response = await _httpClient.GetFromJsonAsync<WorkResponse>($"{url}/work", token);
+                var response = await _httpClient.PostAsync($"{url}/player/{playerId}/play", new StringContent("{}", System.Text.Encoding.UTF8, "application/json"), token);
 
-                if (response != null)
+                if (response.IsSuccessStatusCode)
                 {
                     Interlocked.Increment(ref _successCount);
-                    _versionCounts.AddOrUpdate(response.Version, 1, (k, v) => v + 1);
+                    // We could parse the response to get credits, but just counting success for RPS now
                 }
             }
-            catch
+            catch (Exception ex)
             {
-                // Ignore transient errors
+                // Log transient errors for debugging
+                Log.Error(ex, "Reference-Request failed");
             }
 
             // Basic rate limiting/think time
@@ -92,30 +94,43 @@ class Program
 
     static async Task ReportStats()
     {
+        var httpClient = new HttpClient();
+
         while (true)
         {
             await Task.Delay(1000);
             var reqs = Interlocked.Read(ref _requestCount);
             var succ = Interlocked.Read(ref _successCount);
-            var versions = new Dictionary<string, int>(_versionCounts);
 
             // clear for next interval (approximate)
-            _versionCounts.Clear();
             Interlocked.Exchange(ref _requestCount, 0);
             Interlocked.Exchange(ref _successCount, 0);
 
-            var total = versions.Values.Sum();
-            var distribution = string.Join(" | ", versions.Select(kv => $"{kv.Key}: {kv.Value} ({kv.Value * 100.0 / (total == 0 ? 1 : total):F0}%)"));
+            // Fetch game stats
+            string gameStatsStr = "N/A";
+            try
+            {
+                // Try port 5001 or 5002
+                var url = ApiUrls[0];
+                var gameStats = await httpClient.GetFromJsonAsync<GameStatsResponse>($"{url}/game/0");
+                if (gameStats != null)
+                {
+                    double rtp = gameStats.TotalCreditsIn > 0 ? (double)gameStats.TotalCreditsOut / gameStats.TotalCreditsIn : 0;
+                    gameStatsStr = $"In: {gameStats.TotalCreditsIn}, Out: {gameStats.TotalCreditsOut}, RTP: {rtp:P2}";
+                }
+            }
+            catch { }
 
-            Log.Information("RPS: {RPS} | Success: {Success}% | Dist: {Distribution}",
+            Log.Information("RPS: {RPS} | Success: {Success}% | Game Stats: {GameStats}",
                 reqs,
                 reqs > 0 ? (succ * 100.0 / reqs).ToString("F0") : "0",
-                distribution);
+                gameStatsStr);
         }
     }
 }
 
-public class WorkResponse
+public class GameStatsResponse
 {
-    public string Version { get; set; } = string.Empty;
+    public long TotalCreditsIn { get; set; }
+    public long TotalCreditsOut { get; set; }
 }

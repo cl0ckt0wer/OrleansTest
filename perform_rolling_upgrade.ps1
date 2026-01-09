@@ -8,7 +8,7 @@ Start-Sleep -Seconds 5
 
 # 2. Start Harness
 Write-Host "Starting Load Generator Harness..." -ForegroundColor Yellow
-$harness = Start-Process -FilePath "dotnet" -ArgumentList "run --project OrleansRollingUpgrade.Harness" -PassThru
+$harness = Start-Process -FilePath "dotnet" -ArgumentList "run --project OrleansRollingUpgrade.Harness" -PassThru -RedirectStandardOutput "harness.log"
 Start-Sleep -Seconds 10
 
 # 3. Start V2 (New Version)

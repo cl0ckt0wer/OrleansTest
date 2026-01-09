@@ -1,0 +1,169 @@
+﻿@page "/"
+@inject HttpClient Http
+@using System.Threading
+@using System.Collections.Concurrent
+
+<PageTitle>Orleans Harness</PageTitle>
+
+<h1>Rolling Upgrade Harness</h1>
+
+<div class="row">
+    <div class="col-md-6">
+        <div class="card mb-4">
+            <div class="card-header">Controls</div>
+            <div class="card-body">
+                <button class="btn btn-primary" @onclick="StartLoad" disabled="@_isRunning">Start Load</button>
+                <button class="btn btn-danger" @onclick="StopLoad" disabled="@(!_isRunning)">Stop Load</button>
+                <div class="mt-3">
+                    <label>Concurrency: @_concurrency</label>
+                </div>
+            </div>
+        </div>
+    </div>
+    <div class="col-md-6">
+        <div class="card mb-4">
+            <div class="card-header">Metrics</div>
+            <div class="card-body">
+                <ul>
+                    <li><strong>RPS:</strong> @_fps</li>
+                    <li><strong>Success Rate:</strong> @_successRate %</li>
+                    <li><strong>Total Requests:</strong> @_totalRequests</li>
+                </ul>
+            </div>
+        </div>
+    </div>
+</div>
+
+<div class="card">
+    <div class="card-header">Game Stats (Global)</div>
+    <div class="card-body">
+         <ul>
+            <li><strong>Total In:</strong> @_gameStats.TotalCreditsIn</li>
+            <li><strong>Total Out:</strong> @_gameStats.TotalCreditsOut</li>
+            <li><strong>RTP:</strong> @_rtp.ToString("P2")</li>
+        </ul>
+    </div>
+</div>
+
+@code {
+    private bool _isRunning = false;
+    private int _concurrency = 0;
+    private long _totalRequests = 0;
+    private long _successCount = 0;
+    private double _fps = 0;
+    private double _successRate = 0;
+    private CancellationTokenSource? _cts;
+
+    // Game Stats
+    private GameStatsResponse _gameStats = new();
+    private double _rtp = 0;
+
+    protected override async Task OnInitializedAsync()
+    {
+        // Poll stats periodically
+        _ = Task.Run(async () =>
+        {
+            var timer = new PeriodicTimer(TimeSpan.FromSeconds(1));
+            while (await timer.WaitForNextTickAsync())
+            {
+                await UpdateMetrics();
+            }
+        });
+    }
+
+    private void StartLoad()
+    {
+        if (_isRunning) return;
+        _isRunning = true;
+        _cts = new CancellationTokenSource();
+        _totalRequests = 0;
+        _successCount = 0;
+        _concurrency = 0;
+
+        // Start ramping up tasks
+        _ = RunLoadGenerator(_cts.Token);
+    }
+
+    private void StopLoad()
+    {
+        _cts?.Cancel();
+        _isRunning = false;
+        _concurrency = 0;
+    }
+
+    private async Task RunLoadGenerator(CancellationToken token)
+    {
+        var tasks = new List<Task>();
+        // Ramp up to 50 concurrent workers
+        while (!token.IsCancellationRequested && tasks.Count < 50)
+        {
+            tasks.Add(Worker(token));
+            _concurrency = tasks.Count;
+            StateHasChanged();
+            await Task.Delay(1000, token);
+        }
+    }
+
+    private async Task Worker(CancellationToken token)
+    {
+        var random = new Random();
+        while (!token.IsCancellationRequested)
+        {
+            try
+            {
+                var playerId = random.Next(0, 1000);
+                // Assuming API is at localhost:5001 or we configure it.
+                // For WASM, we might need absolute URL if not hosted on same origin.
+                // We'll assume the user runs the API separately. 
+                // Let's key hardcoded for now or input field? Hardcoded port 5001/5002 logic is tricky in browser due to mixed content/CORS.
+                // We enabled CORS.
+                // Let's just hit port 5001 (V1) or 5002 (V2). Browser load balancing is manual.
+                // We'll target 5001 primarily.
+
+                var response = await Http.PostAsync("http://localhost:5001/player/" + playerId + "/play",
+                    new StringContent("{}", System.Text.Encoding.UTF8, "application/json"), token);
+
+                Interlocked.Increment(ref _totalRequests);
+                if (response.IsSuccessStatusCode)
+                {
+                    Interlocked.Increment(ref _successCount);
+                }
+            }
+            catch
+            {
+                // Ignore
+            }
+
+            await Task.Delay(50, token);
+        }
+    }
+
+    private long _lastRequests = 0;
+
+    private async Task UpdateMetrics()
+    {
+        // Calculate RPS
+        var current = Interlocked.Read(ref _totalRequests);
+        var diff = current - _lastRequests;
+        _fps = diff;
+        _lastRequests = current;
+
+        var succ = Interlocked.Read(ref _successCount);
+        _successRate = current > 0 ? (double)succ / current * 100 : 0;
+
+        try
+        {
+            _gameStats = await Http.GetFromJsonAsync<GameStatsResponse>("http://localhost:5001/game/0") ?? new();
+            _rtp = _gameStats.TotalCreditsIn > 0 ? (double)_gameStats.TotalCreditsOut / _gameStats.TotalCreditsIn : 0;
+        }
+        catch { }
+
+        await InvokeAsync(StateHasChanged);
+    }
+
+    public class GameStatsResponse
+    {
+        public long TotalCreditsIn { get; set; }
+        public long TotalCreditsOut { get; set; }
+    }
+}
