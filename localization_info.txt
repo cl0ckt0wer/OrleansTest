@@ -1,0 +1,5 @@
+The folders like `zh-Hant` (Traditional Chinese), `de` (German), `fr` (French), etc., contain **satellite resource assemblies**.
+
+These are automatically copied by the .NET SDK because dependencies (like `Microsoft.CodeAnalysis` or `Microsoft.Data.SqlClient`) include localized resources for these languages. They allow the libraries to display error messages and exceptions in the user's local language if their OS is configured for it.
+
+They are harmless and standard in .NET builds. You can suppress them in the `.csproj` if desired, but they don't affect functionality.
