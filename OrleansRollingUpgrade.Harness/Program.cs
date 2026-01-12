@@ -22,8 +22,13 @@ class Program
 
     static async Task Main(string[] args)
     {
+        var configuration = new ConfigurationBuilder()
+            .SetBasePath(AppContext.BaseDirectory)
+            .AddJsonFile("appsettings.json", optional: false, reloadOnChange: true)
+            .Build();
+
         Log.Logger = new LoggerConfiguration()
-            .WriteTo.Console()
+            .ReadFrom.Configuration(configuration)
             .CreateLogger();
 
         Log.Information("Starting Harness...");
