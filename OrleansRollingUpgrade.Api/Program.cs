@@ -83,6 +83,11 @@ catch (Exception ex)
     // Optionally: throw; // to stop startup
 }
 
+app.UseSerilogRequestLogging(options =>
+{
+    options.GetLevel = (httpContext, elapsed, ex) => Serilog.Events.LogEventLevel.Debug;
+});
+
 app.UseCors("AllowAll");
 
 app.MapHealthChecks("/health");
