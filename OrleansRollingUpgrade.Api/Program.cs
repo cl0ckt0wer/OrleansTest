@@ -15,16 +15,7 @@ Console.WriteLine("DEBUG CHECK: Starting with appsettings.json logic...");
 
 // Configure Serilog
 builder.Host.UseSerilog((context, services, configuration) => configuration
-    .ReadFrom.Configuration(context.Configuration)
-    .WriteTo.Console()
-    .WriteTo.Async(a => a.File("logs/silo-.log", rollingInterval: RollingInterval.Day))
-    .WriteTo.MSSqlServer(
-        connectionString: connectionString,
-        sinkOptions: new Serilog.Sinks.MSSqlServer.MSSqlServerSinkOptions
-        {
-            TableName = "Logs",
-            AutoCreateSqlTable = true
-        }));
+    .ReadFrom.Configuration(context.Configuration));
 
 // Configure Orleans
 builder.Host.UseOrleans((context, silo) =>
