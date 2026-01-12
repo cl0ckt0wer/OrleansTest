@@ -48,3 +48,5 @@ v2_deploy/
 *_deploy/
 *_debug/
 *_final/
+*_verified/
+*_pid.txt

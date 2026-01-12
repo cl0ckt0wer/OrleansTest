@@ -122,6 +122,10 @@ app.MapGet("/version/v2", async (IClusterClient client) =>
     return Results.Ok(new { Version = version });
 });
 
+
+
+
+
 app.MapPost("/admin/stop", (IHostApplicationLifetime lifetime) =>
 {
     lifetime.StopApplication();
