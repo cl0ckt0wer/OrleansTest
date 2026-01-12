@@ -17,7 +17,7 @@ Console.WriteLine("DEBUG CHECK: Starting with appsettings.json logic...");
 builder.Host.UseSerilog((context, services, configuration) => configuration
     .ReadFrom.Configuration(context.Configuration)
     .WriteTo.Console()
-    .WriteTo.File("logs/silo-.log", rollingInterval: RollingInterval.Day)
+    .WriteTo.Async(a => a.File("logs/silo-.log", rollingInterval: RollingInterval.Day))
     .WriteTo.MSSqlServer(
         connectionString: connectionString,
         sinkOptions: new Serilog.Sinks.MSSqlServer.MSSqlServerSinkOptions

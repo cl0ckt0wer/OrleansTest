@@ -13,7 +13,7 @@ Log.Logger = new LoggerConfiguration()
     .ReadFrom.Configuration(builder.Configuration)
     .Enrich.FromLogContext()
     .WriteTo.Console()
-    .WriteTo.File("logs/manager-.log", rollingInterval: RollingInterval.Day)
+    .WriteTo.Async(a => a.File("logs/manager-.log", rollingInterval: RollingInterval.Day))
     .WriteTo.MSSqlServer(
         connectionString: "Server=supportsql01;Database=OrleansDemoAntigravity;User Id=angravlogin;Password=Password2!;TrustServerCertificate=True;",
         sinkOptions: new Serilog.Sinks.MSSqlServer.MSSqlServerSinkOptions
