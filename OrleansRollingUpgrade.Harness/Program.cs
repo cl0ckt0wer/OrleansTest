@@ -58,8 +58,64 @@ class Program
 
         Console.CancelKeyPress += (s, e) => cts.Cancel();
 
+        // Start version monitor
+        _ = VersionMonitor(cts.Token);
+
         // Keep main alive
         try { await Task.Delay(-1, cts.Token); } catch { }
+    }
+
+    static async Task VersionMonitor(CancellationToken token)
+    {
+        var httpClient = new HttpClient();
+        while (!token.IsCancellationRequested)
+        {
+            try
+            {
+                foreach (var url in ApiUrls)
+                {
+                    try
+                    {
+                        var v1Response = await httpClient.GetStringAsync($"{url}/version", token);
+                        // Try v2 but don't fail hard if 404 (expected in V1)
+                        string v2Response = "N/A";
+                        try
+                        {
+                            var v2Result = await httpClient.GetFromJsonAsync<JsonElement>($"{url}/version/v2", token);
+                            if (v2Result.TryGetProperty("version", out var v))
+                            {
+                                v2Response = v.GetString() ?? "null";
+                            }
+                        }
+                        catch (Exception)
+                        {
+                            v2Response = "404/Fail";
+                        }
+
+                        // Parse v1 json
+                        string v1Value = "N/A";
+                        try
+                        {
+                            var doc = JsonDocument.Parse(v1Response);
+                            if (doc.RootElement.TryGetProperty("version", out var v))
+                            {
+                                v1Value = v.GetString() ?? "null";
+                            }
+                        }
+                        catch { v1Value = v1Response; }
+
+                        Log.Information("Monitor [{Url}] -> V1: {V1} | V2: {V2}", url, v1Value, v2Response);
+                    }
+                    catch (Exception ex)
+                    {
+                        // Log.Warning("Monitor [{Url}] failed: {Error}", url, ex.Message);
+                    }
+                }
+            }
+            catch { }
+
+            await Task.Delay(2000, token);
+        }
     }
 
     static async Task LoadGenerator(CancellationToken token)

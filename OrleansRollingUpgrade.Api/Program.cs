@@ -5,19 +5,32 @@ using Microsoft.Extensions.Configuration;
 using Serilog;
 using Orleans.Configuration;
 using System.Net;
+using Microsoft.Data.SqlClient;
+
+var connectionString = "Server=supportsql01;Database=OrleansDemoAntigravity;User Id=angravlogin;Password=Password2!;TrustServerCertificate=True;";
 
 var builder = WebApplication.CreateBuilder(args);
 
 Console.WriteLine("DEBUG CHECK: Starting with appsettings.json logic...");
 
 // Configure Serilog
-//builder.Host.UseSerilog((context, services, configuration) => configuration
-//    .ReadFrom.Configuration(context.Configuration));
+builder.Host.UseSerilog((context, services, configuration) => configuration
+    .ReadFrom.Configuration(context.Configuration)
+    .WriteTo.Console()
+    .WriteTo.File("logs/silo-.log", rollingInterval: RollingInterval.Day)
+    .WriteTo.MSSqlServer(
+        connectionString: connectionString,
+        sinkOptions: new Serilog.Sinks.MSSqlServer.MSSqlServerSinkOptions
+        {
+            TableName = "Logs",
+            AutoCreateSqlTable = true
+        }));
 
 // Configure Orleans
 builder.Host.UseOrleans((context, silo) =>
 {
-    var connectionString = "Server=supportsql01;Database=OrleansDemoAntigravity;User Id=angravlogin;Password=Password2!;TrustServerCertificate=True;";
+    // Connection string is now defined at the top level
+
 
     silo.UseAdoNetClustering(options =>
     {
@@ -35,7 +48,12 @@ builder.Host.UseOrleans((context, silo) =>
         options.ConnectionString = connectionString;
     })
     .ConfigureEndpoints(siloPort: context.Configuration.GetValue<int>("SiloPort", 11111),
-                        gatewayPort: context.Configuration.GetValue<int>("GatewayPort", 30000));
+                        gatewayPort: context.Configuration.GetValue<int>("GatewayPort", 30000))
+    .UseDashboard(options =>
+    {
+        options.Port = context.Configuration.GetValue<int>("DashboardPort", 8080);
+        options.HostSelf = true;
+    });
 });
 
 builder.Services.AddCors(options =>
@@ -47,9 +65,27 @@ builder.Services.AddCors(options =>
             .AllowAnyHeader());
 });
 
+builder.Services.AddHealthChecks()
+    .AddSqlServer(connectionString);
+
 var app = builder.Build();
 
+// Startup Connectivity Check
+try
+{
+    using var conn = new SqlConnection(connectionString);
+    conn.Open();
+    Console.WriteLine("SQL Server connection test: SUCCESS");
+}
+catch (Exception ex)
+{
+    Console.Error.WriteLine($"SQL Server connection test: FAILED. Error: {ex.Message}");
+    // Optionally: throw; // to stop startup
+}
+
 app.UseCors("AllowAll");
+
+app.MapHealthChecks("/health");
 
 app.MapGet("/", () => "Orleans Rolling Upgrade API is running.");
 
@@ -74,6 +110,26 @@ app.MapGet("/game/{id}", async (IClusterClient client, long id) =>
     var grain = client.GetGrain<OrleansRollingUpgrade.Grains.IGameGrain>(id);
     var stats = await grain.GetStats();
     return Results.Ok(new { TotalCreditsIn = stats.TotalCreditsIn, TotalCreditsOut = stats.TotalCreditsOut });
+});
+
+app.MapGet("/version", async (IClusterClient client) =>
+{
+    var grain = client.GetGrain<OrleansRollingUpgrade.Grains.IVersionGrain>(0);
+    var version = await grain.GetVersionAsync();
+    return Results.Ok(new { Version = version });
+});
+
+app.MapGet("/version/v2", async (IClusterClient client) =>
+{
+    var grain = client.GetGrain<OrleansRollingUpgrade.Grains.IVersionGrain>(0);
+    var version = await grain.GetVersion2Async();
+    return Results.Ok(new { Version = version });
+});
+
+app.MapPost("/admin/stop", (IHostApplicationLifetime lifetime) =>
+{
+    lifetime.StopApplication();
+    return Results.Ok("Stopping...");
 });
 
 app.Run();

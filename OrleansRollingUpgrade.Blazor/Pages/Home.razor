@@ -34,10 +34,66 @@
     </div>
 </div>
 
+<div class="card mb-4">
+    <div class="card-header">Version Info</div>
+    <div class="card-body">
+        <ul>
+            <li><strong>Current (V1):</strong> @_version</li>
+            <li><strong>New (V2):</strong> @_version2</li>
+        </ul>
+    </div>
+</div>
+
+<div class="card mb-4">
+    <div class="card-header">Cluster Control</div>
+    <div class="card-body">
+        <div class="row">
+             <div class="col-md-6">
+                 <h5>V1 (Old)</h5>
+                 <button class="btn btn-success" @onclick="StartV1" disabled="@_v1Running">Start V1</button>
+                 <button class="btn btn-warning" @onclick="StopV1" disabled="@(!_v1Running)">Stop V1</button>
+                 <span class="badge @_v1Badge">@(_v1Running ? "Running" : "Stopped")</span>
+                 @if(_v1Running) { <a href="http://localhost:8080" target="_blank" class="btn btn-info btn-sm ms-2">Dashboard</a> }
+             </div>
+             <div class="col-md-6">
+                 <h5>V2 (New)</h5>
+                 <button class="btn btn-success" @onclick="StartV2" disabled="@_v2Running">Start V2</button>
+                 <button class="btn btn-warning" @onclick="StopV2" disabled="@(!_v2Running)">Stop V2</button>
+                 <span class="badge @_v2Badge">@(_v2Running ? "Running" : "Stopped")</span>
+                 @if(_v2Running) { <a href="http://localhost:8081" target="_blank" class="btn btn-info btn-sm ms-2">Dashboard</a> }
+             </div>
+        </div>
+    </div>
+</div>
+
+<div class="card mb-4">
+    <div class="card-header">Monte Carlo Simulation (GameGrain)</div>
+    <div class="card-body">
+        <div class="row align-items-center">
+            <div class="col-auto">
+                <input type="number" class="form-control" @bind="_simRounds" placeholder="Rounds" disabled="@_simRunning" />
+            </div>
+            <div class="col-auto">
+                <button class="btn btn-primary" @onclick="RunSimulation" disabled="@_simRunning">Run Simulation</button>
+            </div>
+        </div>
+        
+        <div class="mt-3">
+             <div class="progress mb-2" style="height: 25px;">
+                  <div class="progress-bar" role="progressbar" style="width: @_simProgress%;" aria-valuenow="@_simProgress" aria-valuemin="0" aria-valuemax="100">@_simProgressStr</div>
+             </div>
+             <ul>
+                 <li><strong>Rounds:</strong> @_simStatus.CompletedRounds / @_simStatus.TotalRounds</li>
+                 <li><strong>Calculated RTP:</strong> @_simRtp.ToString("P4")</li>
+             </ul>
+        </div>
+    </div>
+</div>
+
 <div class="card">
     <div class="card-header">Game Stats (Global)</div>
     <div class="card-body">
-         <ul>
+        <ul>
             <li><strong>Total In:</strong> @_gameStats.TotalCreditsIn</li>
             <li><strong>Total Out:</strong> @_gameStats.TotalCreditsOut</li>
             <li><strong>RTP:</strong> @_rtp.ToString("P2")</li>
@@ -67,6 +123,8 @@
             while (await timer.WaitForNextTickAsync())
             {
                 await UpdateMetrics();
+                await UpdateControlStatus();
+                await UpdateSimulation();
             }
         });
     }
@@ -114,14 +172,15 @@
                 var playerId = random.Next(0, 1000);
                 // Assuming API is at localhost:5001 or we configure it.
                 // For WASM, we might need absolute URL if not hosted on same origin.
-                // We'll assume the user runs the API separately. 
-                // Let's key hardcoded for now or input field? Hardcoded port 5001/5002 logic is tricky in browser due to mixed content/CORS.
-                // We enabled CORS.
-                // Let's just hit port 5001 (V1) or 5002 (V2). Browser load balancing is manual.
-                // We'll target 5001 primarily.
+                // We'll assume the user runs the API separately.
+                // Let's key hardcoded for now or input field? Hardcoded port 5001/5002 logic is tricky in browser due to mixed
+                // content / CORS.
+            // We enabled CORS.
+            // Let's just hit port 5001 (V1) or 5002 (V2). Browser load balancing is manual.
+            // We'll target 5001 primarily.
 
-                var response = await Http.PostAsync("http://localhost:5001/player/" + playerId + "/play",
-                    new StringContent("{}", System.Text.Encoding.UTF8, "application/json"), token);
+var response = await Http.PostAsync("http://localhost:5001/player/" + playerId + "/play",
+new StringContent("{}", System.Text.Encoding.UTF8, "application/json"), token);
 
                 Interlocked.Increment(ref _totalRequests);
                 if (response.IsSuccessStatusCode)
@@ -155,6 +214,19 @@
         {
             _gameStats = await Http.GetFromJsonAsync<GameStatsResponse>("http://localhost:5001/game/0") ?? new();
             _rtp = _gameStats.TotalCreditsIn > 0 ? (double)_gameStats.TotalCreditsOut / _gameStats.TotalCreditsIn : 0;
+
+
+            var vResponse = await Http.GetFromJsonAsync<VersionResponse>("http://localhost:5001/version");
+            if (vResponse != null)
+            {
+                _version = vResponse.Version;
+            }
+
+            var v2Response = await Http.GetFromJsonAsync<VersionResponse>("http://localhost:5001/version/v2");
+            if (v2Response != null)
+            {
+                _version2 = v2Response.Version;
+            }
         }
         catch { }
 
@@ -165,5 +237,95 @@
     {
         public long TotalCreditsIn { get; set; }
         public long TotalCreditsOut { get; set; }
+    }
+
+    private string _version = "Loading...";
+    private string _version2 = "Loading...";
+
+    public class VersionResponse
+    {
+        public string Version { get; set; } = "";
+    }
+
+    // Control State
+    private bool _v1Running = false;
+    private bool _v2Running = false;
+    private string _v1Badge => _v1Running ? "bg-success" : "bg-danger";
+    private string _v2Badge => _v2Running ? "bg-success" : "bg-danger";
+
+    // Poll status
+    private async Task UpdateControlStatus()
+    {
+        try
+        {
+             var status = await Http.GetFromJsonAsync<ProcessState>("/api/status");
+             if (status != null)
+             {
+                 _v1Running = status.V1Running;
+                 _v2Running = status.V2Running;
+             }
+        }
+        catch {}
+    }
+
+    private async Task StartV1() => await Http.PostAsync("/api/control/v1/start", null);
+    private async Task StopV1() => await Http.PostAsync("/api/control/v1/stop", null);
+    private async Task StartV2() => await Http.PostAsync("/api/control/v2/start", null);
+    private async Task StopV2() => await Http.PostAsync("/api/control/v2/stop", null);
+
+    public class ProcessState
+    {
+        public bool V1Running { get; set; }
+        public int V1Pid { get; set; }
+        public bool V2Running { get; set; }
+        public int V2Pid { get; set; }
+    }
+
+    // Simulation
+    private int _simRounds = 10000;
+    private bool _simRunning = false;
+    private SimulationStatus _simStatus = new();
+    private double _simProgress = 0;
+    private string _simProgressStr => $"{_simProgress:F1}%";
+    private double _simRtp = 0;
+
+    private async Task RunSimulation()
+    {
+        if (_simRunning) return;
+        await Http.PostAsync($"http://localhost:5001/sim/start?rounds={_simRounds}", null);
+        _simRunning = true;
+    }
+    
+    // Poll simulation status inside UpdateMetrics or separate
+    // We'll merge into UpdateMetrics logic for simplicity
+    private async Task UpdateSimulation()
+    {
+        try
+        {
+             var status = await Http.GetFromJsonAsync<SimulationStatus>("http://localhost:5001/sim/status");
+             if (status != null)
+             {
+                 _simStatus = status;
+                 _simRunning = status.IsRunning;
+                 
+                 if (status.TotalRounds > 0)
+                    _simProgress = (double)status.CompletedRounds / status.TotalRounds * 100;
+                 else
+                    _simProgress = 0;
+
+                 if (status.TotalIn > 0)
+                    _simRtp = (double)status.TotalOut / status.TotalIn;
+             }
+        }
+        catch {}
+    }
+
+    public class SimulationStatus
+    {
+        public bool IsRunning { get; set; }
+        public int TotalRounds { get; set; }
+        public int CompletedRounds { get; set; }
+        public long TotalIn { get; set; }
+        public long TotalOut { get; set; }
     }
 }
