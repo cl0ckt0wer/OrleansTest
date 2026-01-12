@@ -33,41 +33,48 @@ class Program
 
         Log.Information("Starting Harness...");
 
-        // Start reporting loop
-        _ = ReportStats();
-
-        // Start load generator
-        var cts = new CancellationTokenSource();
-        // Adaptive scaling loop
-        _ = Task.Run(async () =>
+        try
         {
-            var tasks = new List<Task>();
-            int concurrency = 1;
+            // Start reporting loop
+            _ = ReportStats();
 
-            while (!cts.Token.IsCancellationRequested)
+            // Start load generator
+            var cts = new CancellationTokenSource();
+            // Adaptive scaling loop
+            _ = Task.Run(async () =>
             {
-                // Simple heuristic: If latency is low (< 50ms) and success is high, increase load.
-                // If latency is high (> 200ms), decrease load (not implemented for simplicity, just capped growth).
+                var tasks = new List<Task>();
+                int concurrency = 1;
 
-                // For this demo, we just ramp up to a target concurrency to generate load
-                if (tasks.Count < 50)
+                while (!cts.Token.IsCancellationRequested)
                 {
-                    tasks.Add(LoadGenerator(cts.Token));
-                    concurrency++;
-                    Log.Information("Increasing concurrency to {Concurrency}", concurrency);
+                    // Simple heuristic: If latency is low (< 50ms) and success is high, increase load.
+                    // If latency is high (> 200ms), decrease load (not implemented for simplicity, just capped growth).
+
+                    // For this demo, we just ramp up to a target concurrency to generate load
+                    if (tasks.Count < 50)
+                    {
+                        tasks.Add(LoadGenerator(cts.Token));
+                        concurrency++;
+                        Log.Information("Increasing concurrency to {Concurrency}", concurrency);
+                    }
+
+                    await Task.Delay(1000);
                 }
+            });
 
-                await Task.Delay(1000);
-            }
-        });
+            Console.CancelKeyPress += (s, e) => cts.Cancel();
 
-        Console.CancelKeyPress += (s, e) => cts.Cancel();
+            // Start version monitor
+            _ = VersionMonitor(cts.Token);
 
-        // Start version monitor
-        _ = VersionMonitor(cts.Token);
-
-        // Keep main alive
-        try { await Task.Delay(-1, cts.Token); } catch { }
+            // Keep main alive
+            try { await Task.Delay(-1, cts.Token); } catch { }
+        }
+        finally
+        {
+            await Log.CloseAndFlushAsync();
+        }
     }
 
     static async Task VersionMonitor(CancellationToken token)
